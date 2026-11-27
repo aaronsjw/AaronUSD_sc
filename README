@@ -1,6 +1,60 @@
 ﻿AaronUSD_sc —— 以 AaronUSD_ai 为基础，采集层换成 Cinch 双串口
 ================================================================
 
+【克隆后怎么编（Windows）】
+  仓库里只有源码，第三方库要自己装。从零到出 exe 的完整步骤：
+
+  1) 工具链
+       Qt 5.14.2 msvc2017_64
+           https://download.qt.io/archive/qt/5.14/5.14.2/
+           安装时必须勾上这几个模块：
+               serialport / datavisualization / multimedia /
+               network / concurrent / printsupport
+           （默认只装 core+gui，漏了会在 qmake 或链接阶段报缺模块）
+       Visual Studio 2019（MSVC v142，14.29.30133）+ Windows SDK 10.0.19041
+
+       ⚠ build.bat 头部的 MSVC / SDK / QTDIR 三个变量是写死的绝对路径，
+         装到别处要改这三行（脚本刻意不调 vcvars64.bat，它在受限环境里
+         会因 reg.exe 失败）。
+
+  2) 两个第三方库（本工程用绝对路径引，没有 find_package）
+       VTK 9.2.6   release 和 debug 两套都要
+                   E:\VTK_9.2.6\install_prefix_vs2019_x64_release
+                   E:\VTK_9.2.6\install_prefix_vs2019_x64_debug
+       HDF5 2.1.1  E:\MySoftWare\HDF_Group\HDF5\2.1.1
+       装到别处就改 AaronUSD_sc.pro：VTK 在 107~113 行，HDF5 在 130~141 行。
+       （onnxruntime 已经随仓库带好了，见第 3 步只差一个 dll）
+
+  3) 补一个仓库里没有的 dll
+       根目录有 onnxruntime.dll（20MB，已入库），但 .pro 的 QMAKE_POST_LINK
+       是从 onnxruntime/win-x64/lib/ 往下拷的，而那个目录被 .gitignore 挡掉了
+       （只放行了 2KB 的 onnxruntime.lib，其余 96MB 二进制不入库）。
+       克隆后先补一份，否则链接完拷文件那步会失败：
+
+           copy onnxruntime.dll onnxruntime\win-x64\lib\onnxruntime.dll
+
+  4) 编译
+       双击 build.bat。中文路径的坑见下面【构建】一节，
+       换目录/换机器先跑一次 mkjunction.bat。
+       产物：release\AaronUSD_sc.exe
+
+  5) 跑之前还要补齐运行期文件
+       exe\config\（settings.ini + 4 个 json）、exe\ai_models\、hdf5*.dll、
+       vtk*.dll(154 个)、Qt 的 dll —— 详见【部署到新机器】。
+       ⚠ msvcp140 / msvcp140_1 必须是 14.4x（VS2022 那套），
+         配 14.29 的会在 OrtEnv 初始化时访问违例直接崩。
+
+  6) 没有设备也能先验证编译结果
+       release\AaronUSD_sc.exe --devtest     设备层，4 秒后打印帧率与回波位置
+       release\AaronUSD_sc.exe --autostart   走界面链路，9 秒后存 gui_shot.png
+     没插设备时会在打开串口那步报错退出，属正常。
+
+  仓库里已经自带、不用另外下的：
+       onnxruntime 头文件（win-x64 / linux-aarch64 两套）+ win64 导入库
+       QCustomPlot 2.0.1 源码（qcustomplot.cpp / .h）
+       全部 res/ 图标与 qrc 资源
+       ai_models\rf.onnx + deep.onnx（约 4.9MB）
+
 【与 AaronUSD_ai 的关系】
 界面、QCustomPlot 绘图、闸门(WaveGate)、孔隙率(MUT-1)、AiNDT(ONNX)、
 3D 扫查、语音、报告导出等功能全部保留，只把「硬件采集」这一层换掉：
