@@ -33,7 +33,33 @@ worker_dbg.log
 qcustomplot/documentation/
 
 # AI
+# onnxruntime 只把「头文件 + 导入库」入库：
+#   include/            编译必需
+#   lib/onnxruntime.lib 2KB 导入库桩，链接 -lonnxruntime 必需
+#   lib/*.dll/.lib/.so  20MB+ 的运行时/其它 EP，不进版本库
+#   （运行用的 onnxruntime.dll 已在仓库根目录单独跟踪）
+# ThirdPartyNotices.txt / LICENSE 必须留 —— dll 随仓库分发，许可声明要一起给。
 onnxruntime/*
 !onnxruntime/README.md
+!onnxruntime/win-x64/
+!onnxruntime/win-x64/include/
+!onnxruntime/win-x64/ThirdPartyNotices.txt
+!onnxruntime/win-x64/LICENSE
+!onnxruntime/win-x64/Privacy.md
+!onnxruntime/win-x64/README.md
+!onnxruntime/win-x64/GIT_COMMIT_ID
+!onnxruntime/win-x64/VERSION_NUMBER
+!onnxruntime/win-x64/lib/
+onnxruntime/win-x64/lib/*
+!onnxruntime/win-x64/lib/onnxruntime.lib
+!onnxruntime/linux-aarch64/
+!onnxruntime/linux-aarch64/include/
+!onnxruntime/linux-aarch64/ThirdPartyNotices.txt
+!onnxruntime/linux-aarch64/LICENSE
+!onnxruntime/linux-aarch64/Privacy.md
+!onnxruntime/linux-aarch64/README.md
+!onnxruntime/linux-aarch64/GIT_COMMIT_ID
+!onnxruntime/linux-aarch64/VERSION_NUMBER
+onnxruntime/linux-aarch64/lib/
 ai_models/.env
 ai_models/*.log
