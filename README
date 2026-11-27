@@ -1,0 +1,293 @@
+﻿AaronUSD_sc —— 以 AaronUSD_ai 为基础，采集层换成 Cinch 双串口
+================================================================
+
+【与 AaronUSD_ai 的关系】
+界面、QCustomPlot 绘图、闸门(WaveGate)、孔隙率(MUT-1)、AiNDT(ONNX)、
+3D 扫查、语音、报告导出等功能全部保留，只把「硬件采集」这一层换掉：
+
+  原：libusb + Cypress FX2 批量传输（AaronUSB/ + UltraSonic）
+  新：两条串口 + AT 指令（cinchdevice.h/.cpp）
+
+因为 UltraWorker 对上层只暴露一个信号
+    newSamplePoints(const int16_t *pts, unsigned int length)
+而且 CinchDevice 把与 UltraSonic 同名的方法（setSampleFreq/getSamplePts/
+setDetector/...）都实现了，所以 mainwindow.cpp 里 30 多处
+m_ultrasonic->xxx() 一行都没改。
+
+【协议要点】（详见 cinchdevice.cpp 顶部映射表）
+  指令端 CH340  VID_1A86&PID_7523   115200 8N1  AT 文本指令
+  接收端 STM32 CDC VID_0483&PID_5740  115200 8N1  只吐二进制帧
+  帧格式 FE FE | N×2 字节(大端，低12位) | FF EE
+  点数   N = 数据长度码 × 1024
+  采样率 FPGA 时钟 ÷ 8（200M → 等效 25 MHz）
+  帧间隔 AT+TW 就是毫秒数（50→20fps，10→45fps）
+  应答  11 条 AT 指令现在都能读到应答（2026-11-27 修好串口读超时之后；
+        此前「数据口一开就读不到应答」其实是同一个 bug 的表现）
+
+  数据零点：设备是 12bit 无符号(0..4095)，本层统一转成 raw-2048，
+  上层直接当 double 画，零点为 0。
+
+【构建】
+  双击 build.bat 即可（MSVC2019 x64 + Qt5.14.2）。
+
+  ⚠ 本工程在中文路径下，qmake 会把路径写成 "??" 导致 rc.exe/moc 报
+    file not found。build.bat 因此先建一个 ASCII 目录联接
+        C:\j_sc  →  本工程目录
+    再在 C:\j_sc 里构建。源码位置不变，产物落在本工程 release\。
+    换机器/换目录时先跑一次 mkjunction.bat 即可。
+
+【部署到新机器】
+  1. exe 同级：Qt5*.dll / platforms\ / styles\ / imageformats\（windeployqt）
+     hdf5*.dll、onnxruntime*.dll、vtk*.dll(154个)、msvcp140 等 VC 运行库
+  2. exe\config\：settings.ini + 4 个 json（NDE-*-Schema / properties / setup）
+  3. exe\ai_models\：models.json + rf.onnx + deep.onnx
+
+  ⚠ VC 运行库必须是 14.4x 以上（VS2022 那套）。onnxruntime 1.32 是 VS2022
+    编译的，配 14.29 的 msvcp140 会在 OrtEnv 初始化时访问违例直接崩溃，
+    cdb 栈为 MSVCP140!mtx_do_lock ← OrtEnv::GetOrCreateInstance。
+    已验证可用：msvcp140.dll 14.44.35211。
+
+【实测帧率】（2026-11-26，真机 COM13/COM12，自检命令 --devtest）
+
+  点数   帧字节   TW=1     TW=5     TW=10    TW=50
+  ------------------------------------------------------
+  1024    2052    327fps   200fps    88fps    16fps
+  2048    4100     40fps     —       40fps     —
+  4096    8196     22fps     —       22fps     —
+  7168   14340     15fps     —       15fps    15fps
+
+  两条结论：
+  1) 1024 点时 TW 直接决定帧率（TW=5 → 200fps，带宽 400 KB/s，链路撑得住）。
+  2) 2048 点及以上，TW 再把帧率也压不下来 —— 限制在设备自身的采集节拍，
+     不是串口带宽（7168 点只跑 208 KB/s，而 1024 点能跑 656 KB/s）。
+     所以「7168 点怎么设都只有 15 帧」是设备侧限制，无解，只能减点数。
+
+  ⚠ 上表测于「串口读超时未设」的旧版本，帧率是平均值、可信，但当时帧是
+    攒成 64KB 一簇到的（见下文【帧率根因】）。修好后 2048 点 + TW=10
+    实测 45fps（22ms/帧，最大 23ms），节拍完全均匀。
+
+  默认取 2048 点 + TW=10（约 40fps）：窗口 82 μs 够用，帧率也接近原设备手感。
+  要更快就用 1024 点 + TW=1（327fps，672 KB/s）。1024 点的窗口是 41 μs，
+  按实测「有效信号到 41 μs 结束」，刚好装得下；换更厚的工件时要留余量就退回 2048。
+
+【设备层三个已修的坑】
+  1) 轮询不能把 budget 等满：原来 readAvailable(budget) 会一直读到超时，
+     等于给每帧加固定延迟，TW=10 也被拖成 14fps，看着像「AT+TW 没生效」。
+     现在 3ms 一小片，凑够一帧立刻返回。
+  2) 帧长不能靠「往后找最近的 FF EE」反推：载荷里出现 FF EE 会锁到错误
+     帧长上，之后整条流失步。实测 4 秒收到 208 KB/s 却只解出 3fps 的帧。
+     现在只认「1024 的整数倍」这 16 个候选，且必须帧尾匹配。
+  3) 串口句柄不能跨线程用（GUI 链路特有的坑）。
+     UltraController::launch() 原来在主线程直接调用，而 startStream() 跑在
+     UltraWorker 子线程：
+       a) 主线程创建 CDC 句柄 → 子线程 CloseHandle，驱动永久阻塞，界面卡死；
+       b) 即使不卡，AT 指令也写不进设备，表现为「打开设备成功」却一帧都没有。
+     现在 launchDevice() 用 QMetaObject::invokeMethod(Qt::QueuedConnection)
+     把 launch 派到 worker 线程，CinchDevice 与两条串口的创建、使用、关闭
+     全程在同一线程。
+     ⚠ open() 里先把数据口打开一次是必需的（CDC 端靠 DTR/RTS 握手进入工作
+       状态），startStream() 里「关掉 → 下发 AT → 再打开」的序列不能省；
+       省掉后 AT+MWAVEFORM 发了但设备一帧都不推（已实测踩过）。
+
+【帧率根因：串口读超时没设，帧被攒成 64KB 一簇（2026-11-27）】
+  现象：设备 40fps、界面只有 3~4 帧；把采集与绘制解耦、去掉互斥锁之后，
+        采集提到 25fps，但显示还是 1.6~2fps，且怎么改都没救。
+
+  实测数据（--autostart）：
+        采集 207 帧，显示 13 帧
+        worker 产帧间隔  平均 21ms，最大 382ms   ← 帧不是均匀来的
+        slot  到达间隔  平均 21ms，最大 376ms   ← 界面只是如实反映
+        --devtest 更直接：帧 2~8 全在 795ms 同一毫秒到达
+        4 秒收到字节 262144 = 4 × 65536
+
+  ★ 根因：RawDataPort 打开后没有调 SetCommTimeouts。默认 COMMTIMEOUTS 全 0
+    表示「不设总超时」，重叠 ReadFile 因此要**读满请求的字节数**才完成。
+    请求的正是 m_chunk = 65536 字节，而一帧 4104 字节：
+        65536 / 4104 ≈ 16 帧一簇，簇间隔约 380ms
+    与实测「每簇 ~16 帧」「262144 = 4×65536」「7 帧同一毫秒到齐」完全吻合。
+    所以设备其实一直在按 AT+TW 均匀推流，是我们的读操作把它攒成了大块。
+
+  ★ 修法（cinchdevice.cpp RawDataPort::open）：
+        COMMTIMEOUTS to = {};
+        to.ReadIntervalTimeout = MAXDWORD;   // 有数据立刻返回
+        to.ReadTotalTimeoutMultiplier = 0;
+        to.ReadTotalTimeoutConstant = 0;
+        SetCommTimeouts(m_h, &to);
+    MAXDWORD + 两个 0 是 MSDN 规定的「立即返回缓冲区已有字节」组合。
+
+  修复后（同一台机器、2048 点、TW=10）：
+        worker 产帧间隔  平均 22ms，最大 23ms    ← 完全均匀
+        采集 45.5 fps，显示 45.5 fps（275/276 帧全部画出）
+        单次绘制 6ms，重绘基准 4ms
+        --devtest 帧间隔 51ms（TW=50）精确对齐，首帧从 787ms 提前到 23ms
+
+  ★ 顺带修好的第二件事：AT 指令应答终于读得到了。
+    同一个读超时问题也作用在指令端（CmdPort 内部就是 RawDataPort），
+    所以以前 11 条 AT 全都「无应答」—— 不是设备不回，是我们永远读不到。
+    修复前：推流已启动（11 条参数均无应答（写入通常仍生效，继续采集））
+    修复后：推流已启动                    ← 11/11 条都有应答
+    也就是说「数据口一开、指令端读不到任何应答」这条所谓硬规则，其实是
+    这个 bug 的表现。参数现在是真的被设备确认收到，不再是「发了就算」。
+
+【界面的绘制节拍：不要用定时器，用帧到达 + 时间戳节流】
+  一度把显示改成「30Hz 定时器主动拉最新帧」，结果只有 12 帧：
+  采集 191 帧、slot 执行 191 次且单次仅 0.001ms，但定时器 147 次判定里
+  135 次「序号没变」—— 定时器事件和成簇投递的 queued 信号在同一个主线程
+  队列里互相延后，定时器被拖到 46.8ms 一拍，且每拍恰好落在两簇之间。
+
+  现在的做法（mainwindow.cpp newSamplePointsSlot）：
+        memcpy 4KB 到 m_frameBuf → 帧到达本身就是节拍 →
+        距上次绘制不足 m_renderIntervalMs(20ms) 就丢帧返回
+  上限 50fps；TW=1/1024 点那种 327fps 的场合会自然丢中间帧，
+  主线程不会被绘图压死，界面永远显示最新数据。
+
+  ⚠ 定时器那条路径（onRenderTick / fetchLatestFrame）保留但已不启动，
+    只作为排查时的对照，别再打开它。
+
+【波形链路已打通，及最要命的一个坑】
+  真机 COM13/COM12，按 2048 点、延迟 12us、电压 100V、增益 50 实测：
+
+      窗口内 0.0us    493   发射尾巴（前端恢复）
+      窗口内 10.2us  1487   ← 表面回波（第一界面）
+      窗口内 15.4us  1033   底面回波
+      窗口内 20.5us  1041   二次反射
+      窗口内 25~41us 321~371 多次反射
+      窗口内 46us 以后  <20   纯噪声
+
+  表面回波在绝对时刻 24.4 us，折算水距 18.1 mm，与 reverse_cpp 记录的
+  原版实测水距 18~20 mm 完全吻合 —— 这条对上了，说明整条链路（发射、
+  接收、12bit 量化、25MHz 采样刻度）全部正确。
+
+  ★ 坑：AT+D 的码值单位是 8ns，不是 1ns。
+  一开始按「码 = 微秒 × 1000」下发（正是原版日志里 AT+D="12000" 的写法），
+  结果 A 扫只有 ±19 的平坦噪声，怎么调增益、电压、发射模式都没用。
+  标定办法：把延迟分别设成 0.5 / 1.0 / 1.5 / 2.0 us，读回波在窗口内的位置：
+
+      设定延迟 D     回波在窗口内 P     推算窗口起点 P+D
+      0.5 us          20.44 us           4 us
+      1.0 us          16.48 us           8 us
+      1.5 us          12.44 us          12 us
+      2.0 us           8.44 us          16 us
+
+  窗口起点恰好是设定值的 8 倍，而回波绝对位置恒定在 24.4 us。
+  所以 1 us 对应 125 个码值，即 AT+D = us × 125。
+  按旧的 ×1000 发，12 us 被设备当成 96 us —— 回波整段落在窗外，
+  窗内只剩噪声。这就是「波形一直是平的」的真正原因。
+
+  → setDelayUs() 现在发 us×125，界面上的「延迟 us」因此就是真实微秒。
+    原来 0~800us 的控件范围、以及切采样率时「保持窗口中心不变」的
+    闸门平移逻辑，都在这个前提下才成立。
+
+【自检入口】
+  release\AaronUSD_sc.exe --devtest [帧间隔ms] [点数] [电压V] [延迟us] [增益] [发射模式]
+      不开界面，直接跑设备层；打印帧率、分段峰值、回波位置。
+      典型用法：--devtest 10 2048 100 12 50 1
+  release\AaronUSD_sc.exe --autostart
+      开界面，自动点「打开设备 → 开始采集」，9 秒后把窗口存成
+      release\gui_shot.png 并打印收到的帧数，用来验证按钮链路。
+  两个命令都会写 release\worker_dbg.log（startStream 各阶段打点），
+  排查「采集启不来」时先看它卡在哪一步。
+
+【首次上真机还要核对的一处】
+  cinchdevice.cpp 顶部映射表里 AT+PUL = ns/10 仍是按默认码 020 反推的假设，
+  改一次脉宽看波形包络宽度是否跟着变即可定死。不影响其它逻辑。
+
+【本次收尾时设备状态：需要重新插拔 USB】
+  2026-11-27 00:20，最后几次自检里 CDC 口 COM12 的 CloseHandle 开始阻塞，
+  随后 CreateFile 报 err=5 / 发了 AT+MWAVEFORM 却一个字节都不来。
+  起因是中途用 taskkill 强杀过仍持有 COM 句柄的界面进程（tasklist 里变成
+  僵尸，端口没释放）。这是驱动/设备侧状态，代码侧已无问题，恢复步骤：
+
+    1. 关掉所有 AaronUSD_sc.exe / CinchReverse.exe / 原版 CinchUltrasound_Scan
+    2. 拔掉设备 USB 线，等 5 秒再插回（必要时重启电脑）
+    3. 重新识别串口（可能换 COM 号），或把 settings.ini 的 CMDPORT/DATAPORT
+       填成新端口号
+    4. 跑 release\AaronUSD_sc.exe --devtest 10 2048 100 12 50 1
+       正常应看到：19.8fps（51ms/帧，TW=50 精确生效）、幅度上千、
+       发射区之后最强峰在第 311 点(12.44us)
+    5. 再跑 release\AaronUSD_sc.exe --autostart 确认界面能画出波形
+
+【尚未验证】
+  - 扫查架运动控制仍走 settings.ini 的 [SERIAL] 段，未改动
+  - B 扫 / 3D / NDE 报告 / AiNDT 推理 / 孔隙率，沿用 AaronUSD_ai 原逻辑，未回归
+  - AT+PUL 的「码 = ns/10」仍是从原版日志推出来的假设，没做台架核对
+    （现在能读到应答了，可以发 AT+PUL 问回实际码值来验证）
+
+----------------------------------------------------------------
+以下是 AaronUSD_ai 的原始说明与开发记录（保留）
+
+使用说明：
+1.硬件左侧插上面的usb口
+2.迁移/部署的话:
+    把E:\MySoftWare\HDF_Group\HDF5\2.1.1\bin\*.dll拷贝到exe同级目录
+    把4个json文件拷贝到exe\config\
+    E:\MyCode\QtCode\Aaron_BAK\AaronUSD_ai\settings.ini，目前在项目目录中，exe\config\
+    E:\VTK_9.2.6\build_vs2019_release_and_debug_x64\bin\Release\*.dll，exe目录中
+3.MSVC2017 64 Release
+
+
+关键性的目录：
+E:\MyCode\QtCode\QCustomPlot\AaronUSD_v1    电脑版
+E:\MyCode\QtCode\Aaron_BAK\AaronUSD_rpi     树莓派版
+E:\MyCode\QtCode\Aaron_BAK\AaronUSD_ai      ai版
+
+
+2025年5月19日
+
+2025年5月3日
+    windows: setting.ini在项目文件夹里
+    rpi5: setting.ini在可执行文件夹里/home/aaron/build-AaronUSD_v1-GCC_ARM64-Release
+    ★TODO:
+    1.树莓派中切选项卡时显示最大化有问题，改成切选项卡时最大化
+    2.树莓派中，主菜单上一横线去掉
+2023年10月19日
+    完成拆分AaronUSB.h
+    vs和qt编译，qt没有给足够的时间，激励不足
+    QT 区分编译器类型
+    https://blog.csdn.net/qq_37373742/article/details/123686181
+2023年10月20日
+    导入已有mainwindow.ui
+    添加qcustomplot
+    warning: LNK4098: 默认库“LIBCMTD”与其他库的使用冲突；请使用 /NODEFAULTLIB:library
+2023年10月30日
+2023年11月2日
+    E:\MyCode\QtCode\QCustomPlot\AaronUSD_v1\AaronUSB\USBDevice.h:60: warning: C4290: 忽略 C++ 异常规范，但指示函数不是 __declspec(nothrow)
+    准备加入usb
+    多线程参考：https://zhuanlan.zhihu.com/p/349896858
+2023年11月3日
+    已加入usb。
+    问题：usb发信号太快，界面来不及相应
+    问题：暂停、停止有延迟
+2023年11月10日
+    添加串口模块，新加了
+    scan3dwidget
+    workerthread
+    defines.h
+    surfacegraph
+    加了Qtdatavisualization后：     // TODO: 把Qtdatavisualization模块去掉
+    OpenGL version: 4.5.0 - Build 22.20.16.4771
+    GLSL version: 4.50 - Build 22.20.16.4771
+2024年5月10日
+    添加pdf开报告功能，没完成
+2024年6月8日
+    目标转移到rpi5上，遇到问题
+    1.两种配置环境，笔记本上MSVC2017可用，MinGW不通过，可能vtk相关没有编译
+    2.笔记本上是qt5.14.2，树莓派是5.15.8
+    ★TODO：
+    在笔记本上，用MSVC2017和MinGW的64bit，都可以通过
+
+
+
+TODO:
+缺热插拔函数，打开设备-断开usb，此时m_currentsetting里还是有name
+切换采样点时，会出现LIBUSB_TRANSFER_TIMED_OUT
+void MainWindow::setup3dGraph()需要看一下
+退出时，if plotting，直接退出会报错
+关闭usb设备时，重置坐标
+已经建立扫查网格后，再更新参数，但没有更新下位机，会bug
+
+bug:
+20260430: 退出时，如果没关设备，程序异常退出
+
+
+

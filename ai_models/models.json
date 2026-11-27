@@ -1,0 +1,70 @@
+{
+  "class_names": [
+    "Cp",
+    "Db",
+    "Dl",
+    "OK",
+    "Po"
+  ],
+  "class_name_zh": {
+    "OK": "好区",
+    "Dl": "分层",
+    "Db": "脱粘",
+    "Po": "孔隙",
+    "Cp": "耦合不良"
+  },
+  "deep": {
+    "file": "deep.onnx",
+    "input": "ascan",
+    "output": "logits",
+    "frames": 64,
+    "seq_len": 2000,
+    "accuracy": 0.905511811023622
+  },
+  "rf": {
+    "file": "rf.onnx",
+    "input": "features",
+    "output_label": "label",
+    "output_prob": "probabilities",
+    "n_features": 409,
+    "n_signal_features": 390,
+    "use_metadata": true,
+    "meta_categories": {
+      "fiber": [
+        "CF",
+        "GF",
+        "GFAF",
+        "unknown"
+      ],
+      "fiberGrade": [
+        "CF8611",
+        "FQW199",
+        "QW120",
+        "QW280",
+        "ZT9H",
+        "unknown"
+      ],
+      "matrixGrade": [
+        "1316",
+        "5224A",
+        "AC319",
+        "AC531",
+        "unknown"
+      ],
+      "structure": [
+        "BondPP",
+        "Plate",
+        "Taper",
+        "unknown"
+      ]
+    },
+    "class_names": [
+      "Cp",
+      "Db",
+      "Dl",
+      "OK",
+      "Po"
+    ],
+    "accuracy": 0.8792650918635171
+  }
+}

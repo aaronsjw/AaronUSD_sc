@@ -1,0 +1,39 @@
+*.pro.user
+*.user
+build-*/
+debug/
+release/
+*.o
+*.exe
+*.autosave
+/df
+
+# qmake / nmake 生成物（走 C:\j_sc 目录联编时会落在源码根目录）
+Makefile
+Makefile.Debug
+Makefile.Release
+.qmake.stash
+ui_*.h
+moc_*.cpp
+moc_*.h
+qrc_*.cpp
+qrc_*.h
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.res
+
+# 运行/调试产物
+*.log
+gui_shot.png
+worker_dbg.log
+
+# 第三方库自带的 doxygen 文档（几百个 html，不需要进仓库）
+qcustomplot/documentation/
+
+# AI
+onnxruntime/*
+!onnxruntime/README.md
+ai_models/.env
+ai_models/*.log

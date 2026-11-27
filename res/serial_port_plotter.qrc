@@ -1,0 +1,57 @@
+<RCC>
+    <qresource prefix="/serial_port_plotter">
+        <file>icons/serial_port_icon.icns</file>
+        <file alias="play_dis.png">icons/Play.png</file>
+        <file alias="pause_dis.png">icons/Pause.png</file>
+        <file alias="stop_dis.png">icons/Stop.png</file>
+        <file alias="clear_dis.png">icons/No Entry.png</file>
+        <file alias="help_dis.png">icons/Help.png</file>
+        <file alias="play_nor.png">icons/Play_no.png</file>
+        <file alias="pause_nor.png">icons/Pause_no.png</file>
+        <file alias="clear_nor.png">icons/No Entry_no.png</file>
+        <file alias="stop_nor.png">icons/Stop_no.png</file>
+        <file alias="help_nor.png">icons/Help_no.png</file>
+        <file alias="device_open.png">icons/Checkmark 1.png</file>
+        <file alias="device_open_nor.png">icons/Checkmark 2_no.png</file>
+        <file>icons/Power.png</file>
+        <file>icons/Power_no.png</file>
+        <file>icons/Refresh.png</file>
+        <file>icons/Refresh_no.png</file>
+        <file alias="FullScreen.png">icons/Desktop Right.png</file>
+        <file alias="Settings.png">icons/Settings.png</file>
+        <file>icons/scan_abort.png</file>
+        <file>icons/scan_pause.png</file>
+        <file>icons/scan_resume.png</file>
+        <file>icons/scan_start.png</file>
+        <file>icons/connect.png</file>
+        <file>icons/disconnect.png</file>
+        <file>icons/home_go.png</file>
+        <file>icons/home_set.png</file>
+        <file>icons/move_abs.png</file>
+        <file>icons/move_rel.png</file>
+        <file>icons/move_stop.png</file>
+        <file>icons/see.png</file>
+        <file>icons/Settings_require.png</file>
+        <file>icons/Settings_update.png</file>
+        <file>icons/require.png</file>
+        <file>icons/saveData.png</file>
+        <file>icons/saveImg.png</file>
+        <file>icons/saveOnce.png</file>
+        <file>icons/openCScan.png</file>
+        <file>icons/AudioInput.png</file>
+        <file>icons/AudioOn.png</file>
+        <file>icons/saveNDataOff.png</file>
+        <file>icons/saveNDataOn.png</file>
+    </qresource>
+    <qresource prefix="/">
+        <file>icons/document.png</file>
+        <file>icons/document_no.png</file>
+        <file>mesh/arrow.obj</file>
+        <file>mesh/surface.obj</file>
+        <file>icons/sjw.jpg</file>
+    </qresource>
+    <qresource prefix="/maps">
+        <file>cscan/mountain.png</file>
+        <file>cscan/cscan.jpg</file>
+    </qresource>
+</RCC>
